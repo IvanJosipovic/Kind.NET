@@ -24,4 +24,17 @@
     <None Include="runtimes/**/native/libkindshim.so" Pack="true" CopyToOutputDirectory="PreserveNewest" PackagePath="%(Identity)" />
     <None Include="runtimes/**/native/libkindshim.dylib" Pack="true" CopyToOutputDirectory="PreserveNewest" PackagePath="%(Identity)" />
   </ItemGroup>
+
+  <Target Name="ValidateKindNativeAssets" BeforeTargets="GenerateNuspec">
+    <ItemGroup>
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\win-x64\native\kindshim.dll" />
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\win-arm64\native\kindshim.dll" />
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\linux-x64\native\libkindshim.so" />
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\linux-arm64\native\libkindshim.so" />
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\osx-x64\native\libkindshim.dylib" />
+      <_RequiredKindNative Include="$(MSBuildThisFileDirectory)runtimes\osx-arm64\native\libkindshim.dylib" />
+    </ItemGroup>
+    <Error Condition="!Exists('%(_RequiredKindNative.Identity)')"
+           Text="Missing required Kind native library: %(_RequiredKindNative.Identity). Build all runtime libraries before packing." />
+  </Target>
 </Project>

@@ -5,8 +5,8 @@ on:
     types: [opened, reopened, synchronize]
 
 jobs:
-  build-test:
-    name: Build & Test
+  kind-ci:
+    name: Kind CI
     permissions:
       contents: read
-    uses: IvanJosipovic/templates/.github/workflows/csharp-build-test.yaml@main
+    uses: ./.github/workflows/native-test.yaml

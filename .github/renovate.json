@@ -14,6 +14,15 @@
   "prHourlyLimit": 0,
   "packageRules": [
     {
+      "description": "Group all native dependency updates",
+      "matchFileNames": ["native/**"],
+      "groupName": "native dependencies",
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
+      "separateMultipleMajor": false,
+      "separateMultipleMinor": false
+    },
+    {
       "matchUpdateTypes": [
         "minor",
         "patch",
@@ -48,31 +57,6 @@
         "tests/**",
         "benchmarks/**"
       ]
-    },
-    {
-      "matchManagers": [
-        "custom.regex"
-      ],
-      "matchFileNames": [
-        "src/Kind.NET/Kind.NET.csproj"
-      ],
-      "automerge": false,
-      "semanticCommitType": "chore",
-      "semanticCommitScope": "kind"
-    }
-  ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^src/Kind\\.NET/Kind\\.NET\\.csproj$/"
-      ],
-      "matchStrings": [
-        "<KindVersion>\\s*(?<currentValue>v?\\d+\\.\\d+\\.\\d+)\\s*</KindVersion>"
-      ],
-      "datasourceTemplate": "github-releases",
-      "depNameTemplate": "kubernetes-sigs/kind",
-      "versioningTemplate": "semver"
     }
   ]
 }
