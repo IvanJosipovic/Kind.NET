@@ -1,0 +1,196 @@
+name: Kind CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: win-x64
+            runner: windows-2025
+            goos: windows
+            goarch: amd64
+            output: kindshim.dll
+            cc: gcc
+            shell: msys2 {0}
+            msystem: UCRT64
+            packages: mingw-w64-ucrt-x86_64-gcc
+          - rid: win-arm64
+            runner: windows-11-arm
+            goos: windows
+            goarch: arm64
+            output: kindshim.dll
+            cc: aarch64-w64-mingw32-clang
+            shell: msys2 {0}
+            msystem: CLANGARM64
+            packages: mingw-w64-clang-aarch64-clang
+          - rid: linux-x64
+            runner: ubuntu-22.04
+            goos: linux
+            goarch: amd64
+            output: libkindshim.so
+            cc: gcc
+            shell: bash
+          - rid: linux-arm64
+            runner: ubuntu-22.04-arm
+            goos: linux
+            goarch: arm64
+            output: libkindshim.so
+            cc: gcc
+            shell: bash
+          - rid: osx-x64
+            runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+            output: libkindshim.dylib
+            cc: clang
+            shell: bash
+          - rid: osx-arm64
+            runner: macos-latest
+            goos: darwin
+            goarch: arm64
+            output: libkindshim.dylib
+            cc: clang
+            shell: bash
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: native/kind-shim/go.mod
+          cache-dependency-path: native/kind-shim/go.sum
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: false
+      - uses: msys2/setup-msys2@v2
+        if: startsWith(matrix.rid, 'win-')
+        with:
+          msystem: ${{ matrix.msystem }}
+          path-type: inherit
+          install: ${{ matrix.packages }}
+      - name: Test and build shim
+        working-directory: native/kind-shim
+        env:
+          CGO_ENABLED: 1
+          CC: ${{ matrix.cc }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          RID: ${{ matrix.rid }}
+          LIBRARY_NAME: ${{ matrix.output }}
+        run: |
+          set -euo pipefail
+          go test ./...
+          output="../../src/Kind.NET/runtimes/${RID}/native/${LIBRARY_NAME}"
+          mkdir -p "$(dirname "$output")"
+          go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o "$output" .
+          test -s "$output"
+          test -s "${output%.*}.h"
+          grep -Fq 'KindExecuteJSON' "${output%.*}.h"
+          grep -Fq 'KindFree' "${output%.*}.h"
+          rm "${output%.*}.h"
+      - name: Test managed native boundary
+        run: dotnet test --project tests/Kind.NET.Tests.E2E/Kind.NET.Tests.E2E.csproj
+      - name: Install NativeAOT prerequisites
+        if: startsWith(matrix.rid, 'linux-')
+        shell: bash
+        run: sudo apt-get update && sudo apt-get install --yes clang zlib1g-dev
+      - name: Publish NativeAOT smoke application
+        run: |
+          set -euo pipefail
+          for framework in net10.0 net11.0; do
+            dotnet publish tests/Kind.NET.Tests.E2E.AOT/Kind.NET.Tests.E2E.AOT.csproj \
+              --configuration Release --framework "$framework" --runtime "${{ matrix.rid }}" \
+              --self-contained true -p:PublishAot=true --output "aot-smoke-$framework"
+          done
+      - name: Run NativeAOT smoke application
+        shell: pwsh
+        run: |
+          foreach ($framework in @('net10.0', 'net11.0')) {
+            if ($IsWindows) { & ".\aot-smoke-$framework\Kind.NET.Tests.E2E.AOT.exe" }
+            else { & "./aot-smoke-$framework/Kind.NET.Tests.E2E.AOT" }
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-${{ matrix.rid }}
+          path: src/Kind.NET/runtimes/${{ matrix.rid }}/native/${{ matrix.output }}
+          if-no-files-found: error
+          retention-days: 7
+
+  managed:
+    name: Managed and cluster tests
+    needs: native
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: native/kind-shim/go.mod
+          cache-dependency-path: native/kind-shim/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-linux-x64
+          path: src/Kind.NET/runtimes/linux-x64/native
+      - uses: azure/setup-kubectl@v5
+      - name: Run Go cluster tests
+        working-directory: native/kind-shim
+        env:
+          CGO_ENABLED: 1
+          KIND_SHIM_TEST_CLUSTER: "true"
+        run: go test -coverprofile=coverage.txt ./...
+      - name: Upload Go coverage
+        uses: codecov/codecov-action@v7
+        with:
+          files: native/kind-shim/coverage.txt
+          flags: go
+          fail_ci_if_error: true
+      - name: Run managed unit tests
+        run: >-
+          dotnet test --project tests/Kind.NET.Tests/Kind.NET.Tests.csproj
+          --configuration Release
+      - name: Run cluster integration tests
+        env:
+          KIND_TEST_CLUSTER: "true"
+          KIND_TEST_BUILD_NODE_IMAGE: "true"
+        run: >-
+          dotnet test --project tests/Kind.NET.Tests.E2E/Kind.NET.Tests.E2E.csproj
+          --configuration Release --framework net10.0
+      - name: Install NativeAOT prerequisites
+        run: sudo apt-get update && sudo apt-get install --yes clang zlib1g-dev
+      - name: Run NativeAOT cluster integration tests
+        env:
+          KIND_TEST_CLUSTER: "true"
+          KIND_TEST_BUILD_NODE_IMAGE: "true"
+        run: |
+          for framework in net10.0 net11.0; do
+            dotnet publish tests/Kind.NET.Tests.E2E.AOT/Kind.NET.Tests.E2E.AOT.csproj \
+              --configuration Release --framework "$framework" --runtime linux-x64 \
+              --self-contained true -p:PublishAot=true --output "aot-cluster-$framework"
+            "./aot-cluster-$framework/Kind.NET.Tests.E2E.AOT"
+          done
+      - name: Upload coverage
+        uses: codecov/codecov-action@v7
+        with:
+          fail_ci_if_error: true
+      - name: Test report
+        if: success() || failure()
+        uses: dorny/test-reporter@v3
+        with:
+          name: Tests
+          path: '**/TestResults/*.trx'
+          reporter: dotnet-trx

@@ -66,14 +66,18 @@ This is a breaking API change matching Helm.NET's synchronous native client desi
 
 ## Development
 
-The pinned Kind dependency and Go shim are in `native/kind-shim`. Run from that directory:
+The pinned Kind dependency and Go shim are in `native/kind-shim`. Native libraries
+are generated, not committed. CI builds and tests all six supported runtimes and
+packages those same artifacts for release. To build a local Linux x64 shim, run
+from the shim directory with Go and a C compiler installed:
 
 ```sh
 go test -cover ./...
+mkdir -p ../../src/Kind.NET/runtimes/linux-x64/native
 go build -buildmode=c-shared -trimpath -buildvcs=false -ldflags='-s -w -buildid=' -o ../../src/Kind.NET/runtimes/linux-x64/native/libkindshim.so .
 ```
 
-Use the matching library filename and Go target on Windows/macOS. The generated `.h` header is a build verification artifact and is not packaged. The native update workflow builds all six RIDs, verifies `KindExecuteJSON` and `KindFree`, and opens a PR containing the dependency lockfiles and binaries.
+Use the matching library filename and Go target on Windows/macOS. The generated `.h` header is a build verification artifact and is not packaged. Packing requires all six runtime libraries.
 
 Managed unit tests live in `tests/Kind.NET.Tests`. Shared public API scenarios live in `tests/Kind.NET.Tests.E2E.Shared` and run through managed and NativeAOT xUnit hosts:
 
