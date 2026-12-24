@@ -53,7 +53,7 @@ jobs:
             cc: clang
             shell: bash
           - rid: osx-arm64
-            runner: macos-15
+            runner: macos-latest
             goos: darwin
             goarch: arm64
             output: libkindshim.dylib
